@@ -138,7 +138,7 @@ xcopy /E /I /Y dsh-tg-archiver-v0.1.2 %USERPROFILE%\.dsh\profiles\desktop\node_m
 | 返回 | 每个任务的已完成数 / 总数 / 已下载体积 / 当前速度（带「很慢 / 偏慢 / 正常」等口语化评价）/ 最近几行日志 |
 | 什么时候用 | 下载启动后每隔一会儿刷一次；或忘了自己有哪些任务 |
 
-速度评价的实现是分档的：低于 10 KB/s 算「很慢」、低于 300 KB/s 「偏慢」、1 MB/s 以上算正常档（具体分档见 `fmtSpeed`）。
+速度评价的实现是分档的（`speedLabel`）：低于 10 KB/s 算「很慢」、低于 300 KB/s 「偏慢」、低于 1 MB/s 「一般」、低于 3 MB/s 「良好」、3 MB/s 及以上「很快」。
 
 ### 3.3 `tg_archive_index` —— 扫索引（不下载）
 
@@ -146,7 +146,7 @@ xcopy /E /I /Y dsh-tg-archiver-v0.1.2 %USERPROFILE%\.dsh\profiles\desktop\node_m
 |---|---|
 | 参数 | `job`（必填，任务名） |
 | 返回 | `exit=<返回码>` + 最后一行为止的输出（命中条数、总体积） |
-| 超时 | 900 秒（15 分钟）—— 大频道扫全量索引确实慢 |
+| 超时 | 3600 秒（60 分钟）—— 大频道扫全量索引确实慢 |
 | 什么时候用 | **正式下载前必跑**。先看清有多少条、多大，再决定要不要限流或缩范围 |
 
 它内部调 `tgarchiver.py index <job>`。
@@ -173,24 +173,25 @@ xcopy /E /I /Y dsh-tg-archiver-v0.1.2 %USERPROFILE%\.dsh\profiles\desktop\node_m
 
 | 项 | 内容 |
 |---|---|
-| 参数 | `name`（任务名，必填）、`channel`（`@name` 或 `https://t.me/name`，必填）、`out`（输出目录，必填，支持 UNC 路径）、`selector`（`caption` 默认 / `keyword` / `all`）、`nameMode`（`caption` 默认 / `orig` / `msgid`）、`keywords`（关键词，配合 selector=keyword） |
+| 参数 | `name`（任务名，必填）、`channel`（`@name` 或 `https://t.me/name`，必填）、`out`（输出目录，必填，支持 UNC 路径）、`selector`（私有版默认 `tag`，可选 `tag`/`keyword`/`all`；开源版默认 `caption`，可选 `caption`/`keyword`/`all`）、`nameMode`（私有版默认 `orig`，可选 `orig`/`caption`/`msgid`；开源版默认 `caption`）、`keywords`（关键词，配合 selector=keyword）、`workers`（并发数，默认 8，实测超过 12 反而变慢） |
 | 返回 | 建任务结果 |
 | 注意 | **同名任务已存在会被拒绝**，不会覆盖 |
 
-三个 selector 的区别：
+selector 的取值（两版默认不同）：
 
 | selector | 含义 |
 |---|---|
-| `caption` | 只下载文案里能匹配到的（默认） |
+| `caption` | 仅开源版：只下载文案里能匹配到的（开源版默认） |
+| `tag` | 仅私有版：私有版默认取值，具体筛选语义以私有版 `tgdl.py` 为准 |
 | `keyword` | 按 `keywords` 里给的关键词筛 |
 | `all` | 全部下载，不筛 |
 
-三个 nameMode 的区别：
+nameMode 的取值（两版默认不同）：
 
 | nameMode | 落盘文件名怎么取 |
 |---|---|
-| `caption` | 用消息文案（默认） |
-| `orig` | 用原始文件名 |
+| `caption` | 用消息文案（开源版默认） |
+| `orig` | 用原始文件名（私有版默认） |
 | `msgid` | 用消息 ID，最不容易撞名 |
 
 ---
@@ -293,7 +294,7 @@ DSH 调用 tg_archive_xxx
 
 1. **所有资源挂 `ctx.effect`**：每个 `ctx.effect(() => ctx.tools.register(...), 'dsh-tg-archiver: <名字>')` 都带一个字符串标识，热重载或卸载时框架按这个标识回收，不会留下重复注册的工具。
 2. **不阻塞 DSH 主线程**：跑下载用的是 `detached: true` + `p.unref()`，工具调用立即返回，DSH 不会被一个跑几小时的下载卡住。
-3. **超时分级**：env 自检 60 秒；index 900 秒；run 是 0 秒（立即返回）。改代码时不要把所有子命令都设成同一个超时。
+3. **超时分级**：env 自检 60 秒；index 3600 秒（代码 `runCli(['index', job], 3600000)`）；run 立即返回（不等下载完成）。改代码时不要把所有子命令都设成同一个超时。
 4. **编码统一**：起进程时注入 `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1`，否则 Windows 下中文文案会按 GBK 写出乱码日志。
 
 ---
@@ -306,7 +307,7 @@ DSH 调用 tg_archive_xxx
 | `tg_archive_env` 说「未配置」 | `tgHome` 空 | 填配置或用环境变量 `TGARCHIVER_HOME` |
 | `tg_archive_run` 返回 pid 但状态一直是 0 | Python 侧建连失败 / 没登录 | 看 `<stateDir>/<job>_run.log`，常见是 `AuthKeyUnregisteredError` 或手机号未验证 |
 | status 里速度永远是「很慢」 | 代理不通或带宽不足 | 换代理；参考 Python 侧 README 的代理池说明 |
-| `tg_archive_index` 超时 | 频道太大，15 分钟扫不完 | 先在 Python 侧用更窄的筛选（selector=keyword）再 index |
+| `tg_archive_index` 超时 | 频道太大，60 分钟扫不完 | 先在 Python 侧用更窄的筛选（selector=keyword）再 index |
 | stop 报「没有记录到运行中的进程」 | pid 文件不存在（进程已自然结束，或状态目录被清） | 用任务管理器按 python 进程名手动确认，没有就不用管 |
 | stop 报「已请求结束」但进程还在 | `taskkill /T /F` 被权限拦 | 用管理员身份重启 DSH，或手动任务管理器结束 |
 | 日志中文乱码 | 编码环境没生效 | 确认没在自定义 spawn 里覆盖 env；保留 `PYTHONUTF8=1` |
@@ -339,8 +340,8 @@ A：**不支持**。`stop` 用的是 Windows 的 `taskkill /PID /T /F`，非 Win
 **Q8：插件会不会把 .env 里的凭据读走？**
 A：不会。它只读 `state/` 下的 pid / log / 状态文件，`.env` 是 Python 进程自己读的。插件代码里没有任何读取 `.env` 的语句。
 
-**Q9：为什么要设置 900 秒的 index 超时？**
-A：大频道扫全量索引是逐个消息翻页的，几千条就要几分钟。给短了会误判超时。
+**Q9：为什么要设置 3600 秒（60 分钟）的 index 超时？**
+A：大频道扫全量索引是逐个消息翻页的，几千条就要几分钟。代码里 `tg_archive_index` 调用 `runCli(['index', job], 3600000)`，给足 1 小时，避免大频道被误判超时。
 
 **Q10：升级 Python 侧工具，插件要跟着改吗？**
 A：只要 `tgarchiver.py` 的 `index` / `run` 子命令名和 `state/` 下的文件名不变，就不用。改了命令名或状态文件格式，才需要同步改插件。
