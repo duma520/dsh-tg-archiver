@@ -1,6 +1,10 @@
 # dsh-tg-archiver —— Telegram 频道批量归档的 DSH 原生工具
 
 > **一句话**：DSH 版 Telegram 频道归档工具：把 telegram-channel-archiver 命令行封装成 5 个原生工具（环境自检 / 看下载进度 / 扫频道索引 / 启停下载 / 建归档任务），在对话里直接下整频道的视频与文件，不用记命令行参数、不用一直开着终端。
+>
+> **适合谁**：已经在用 DSH（DeepSeek Harness）做日常自动化、又想批量归档 Telegram 频道视频与文件的人。
+>
+> **解决什么问题**：归档工具本身是 Python CLI，参数多（频道、输出目录、筛选方式、命名规则、关键词），跑起来还得盯日志。这个插件把「进程编排 + 状态读取 + 结果裁剪」包成工具调用，**不复制下载逻辑**，Python 侧改了插件自动跟着生效。
 
 ---
 
@@ -17,7 +21,8 @@
 - [9. 目录结构](#9-目录结构)
 - [10. 开发与构建](#10-开发与构建)
 - [11. 已知限制与安全说明](#11-已知限制与安全说明)
-- [12. 许可](#12-许可)
+- [12. 版本更新简介](#12-版本更新简介)
+- [13. 许可](#13-许可)
 
 ---
 
@@ -25,14 +30,15 @@
 
 | 项目 | 内容 |
 |---|---|
-| 包名 | `@lanbaolu/dsh-tg-archiver` |
-| 版本 | 0.0.1 |
-| 类型 | DSH 插件（cordis 插件，TypeScript 编写） |
-| 入口 | `lib/index.js`（由 `src/index.ts` 构建） |
+| 包名 | `@duma520/dsh-tg-archiver` |
+| 版本 | 0.1.2 |
+| 类型 | DSH 插件（cordis 插件，**手写 ESM，纯 JS 零构建**） |
+| 入口 | `lib/index.js`（直接维护；`src/index.ts` 是已废弃的 TS 原型，见第 10 章） |
 | 注入依赖 | `export const inject = ['tools']` |
 | 依赖的外部程序 | `telegram-channel-archiver`（Python CLI，**不在本包内**） |
 | 工具数量 | 5 个 |
-| 源码规模 | src/index.ts 260 行，lib/index.js 209 行 |
+| 源码规模 | lib/index.js 约 400 行（手写） |
+| 支持安装 | 私有版 `tgdl.py` 与开源版 `tgarchiver.py` 双识别（`edition()`） |
 | 许可 | AGPL-3.0 |
 
 ### 设计原则（源码注释原文）
@@ -58,7 +64,7 @@
 
 这个 Python 工具在另一个仓库：<https://github.com/duma520/telegram-channel-archiver>。
 
-### 2.2 装本插件
+### 2.2 装本插件（三步）
 
 本插件通过 DSH 的 bundle 机制加载，`package.json` 里声明了：
 
@@ -70,7 +76,41 @@
 }
 ```
 
-即 DSH 启动时读 `cordis.patch.yml` 把这个插件挂进运行时。安装方式按你所用 DSH 版本的插件安装流程（通常是放进插件目录或通过 `npm` 链接），装好后**重启 DSH**，在工具列表里应能看到 `tg_archive_*` 开头的 5 个工具。
+即 DSH 启动时读 `cordis.patch.yml` 把这个插件挂进运行时。按下面三步安装（以 desktop profile 为例，web profile 同理）：
+
+**第 1 步：解压资产包**
+
+把 `dsh-tg-archiver-v0.1.2.zip` 解压到任意临时目录，里面顶层是 `dsh-tg-archiver-v0.1.2/`。
+
+**第 2 步：放进当前 profile 的 node_modules**
+
+```bat
+mkdir %USERPROFILE%\.dsh\profiles\desktop\node_modules\@duma520
+xcopy /E /I /Y dsh-tg-archiver-v0.1.2 %USERPROFILE%\.dsh\profiles\desktop\node_modules\@duma520\dsh-tg-archiver
+```
+
+包名是 `@duma520/dsh-tg-archiver`，目录层级必须是 `node_modules\@duma520\dsh-tg-archiver`，少一层加载不到。
+
+**第 3 步：登记到 profile 并重启 DSH**
+
+先备份 `%USERPROFILE%\.dsh\profiles\desktop\package.json`，然后同时加入 `dependencies` 与 `dsh.profile.bundles`（缺一不可）：
+
+```json
+{
+  "dependencies": {
+    "@duma520/dsh-tg-archiver": "link:./node_modules/@duma520/dsh-tg-archiver"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@duma520/dsh-tg-archiver"]
+    }
+  }
+}
+```
+
+（上面只是需要合并的两个片段，不是完整 package.json，请保留原有字段。）
+
+完全退出 DSH 进程后重新启动；工具列表里应能看到 `tg_archive_*` 开头的 5 个工具。profile 没有 `patchReload: live`，不重启不会热装配。
 
 ### 2.3 配一次路径
 
@@ -163,7 +203,7 @@
 1) tg_archive_env
    → 确认「工具目录 / Python / 登录会话 / .env」全绿
 
-2) tg_archive_new  name=demo  channel=@somechannel  out=D:\TG\demo  selector=all
+2) tg_archive_new  name=demo  channel=@somechannel  out=D:\Downloads\demo  selector=all
    → 建好名为 demo 的任务
 
 3) tg_archive_index  job=demo
@@ -179,7 +219,7 @@
 ### 示例 B：常见组合（按关键词挑，全量下载）
 
 ```text
-tg_archive_new  name=lesson  channel=https://t.me/xxx  out=\\nas\media\lesson \
+tg_archive_new  name=lesson  channel=https://t.me/xxx  out=\\server\share\lesson \
                 selector=keyword  keywords=课程,第1讲,第2讲  nameMode=caption
 tg_archive_index job=lesson
 tg_archive_run   job=lesson
@@ -311,13 +351,15 @@ A：只要 `tgarchiver.py` 的 `index` / `run` 子命令名和 `state/` 下的�
 
 ```text
 dsh-tg-archiver/
-├── src/index.ts            # 源码（260 行）
-├── lib/index.js            # 构建产物（209 行，package.json main 指向它）
-├── scripts/build.sh        # 构建脚本
+├── lib/index.js            # 主程序（**手写 ESM，直接维护**；package.json main 指向它）
+├── src/index.ts            # 已废弃的 TS 原型（0.0.1 旧代码，勿参考）
+├── scripts/build.sh        # 构建脚本（已加闸，默认拒绝执行）
 ├── cordis.patch.yml        # DSH bundle 加载声明
 ├── settings.example.json   # 配置示例（tgHome / pythonPath）
 ├── settings.json           # 你本机的实际配置（**含本地路径，勿提交**）
 ├── package.json            # 包元数据 + dsh.bundle 声明
+├── version/                # 每次改动前的文件备份
+├── 软件升级迭代记录.md      # 版本历史与验证记录
 └── README.md               # 本文件
 ```
 
@@ -325,19 +367,54 @@ dsh-tg-archiver/
 
 ## 10. 开发与构建
 
-```bash
-# 构建（把 src/index.ts 编成 lib/index.js）
-bash scripts/build.sh
+### 10.1 本插件没有构建步骤
 
-# 或者直接用 tsc（如果有）
-npx tsc src/index.ts --outDir lib
-```
+`lib/index.js` 是**手写的 ESM**，直接改、直接生效，不需要编译。原因：
 
-改代码注意三点：
+- 本机没有 DSH 源码 checkout，解析不到 `tsc`（`dev_build_plugin` 直接报错）；
+- 插件目录里也没有 `tsconfig.json` 与 `node_modules/`；
+- 因此走的是与 `dsh-composer-butler` 相同的路线：手写 ESM + `ctx.tools.register` 纯对象。
+
+### 10.2 `src/index.ts` 已废弃
+
+`src/index.ts` 是 0.0.1 时期的 TS 原型，**停留在旧代码**（写死 `tgarchiver.py`、无条件传 `--limit`、selector 默认 `caption`）。文件头已加废弃声明，**不要把它当参考、更不要照它改**。
+
+`scripts/build.sh` 已加闸：不设环境变量 `DSH_TG_ALLOW_BUILD=1` 就直接拒绝执行，防止将来有人一跑就把三处修复覆盖掉。
+
+### 10.3 改代码注意三点
 
 1. 新增工具必须包在 `ctx.effect(() => ctx.tools.register(...), '<包名>: <用途>')` 里，否则热重载会重复注册。
 2. 所有工具返回类型都是 `string`（`output.schema = {type: 'string'}`），`render` 里直接 `String(v)`。想返回结构化数据要先改 schema。
 3. 别在 `execute` 里 `await` 一个跑很久的子进程；要长任务就学 `tg_archive_run` 用 detached + unref。
+
+### 10.4 自我验证（不重启 DSH 也能测）
+
+```bash
+cd /path/to/dsh-tg-archiver
+
+# 1) 语法
+node --check lib/index.js
+
+# 2) 五个工具是否都在（桩 ctx，不需要真 DSH）
+node -e "
+import('./lib/index.js').then(m=>{
+  const names=[];
+  const ctx={tools:{register:t=>{names.push(t.name);return {}}},effect:f=>{f()}};
+  m.apply(ctx,{});
+  console.log(names.join(', '), '共', names.length, '个');
+})"
+
+# 3) 真跑环境自检
+node -e "
+import('./lib/index.js').then(async m=>{
+  let t=null;
+  const ctx={tools:{register:x=>{if(x.name==='tg_archive_env')t=x;return {}}},effect:f=>{f()}};
+  m.apply(ctx,{});
+  console.log(await t.execute({}));
+})"
+```
+
+装进 profile 后要它真的出现在工具表里，**必须重启 DSH 进程**（profile 没有 `patchReload: live`）。
 
 ---
 
@@ -345,13 +422,26 @@ npx tsc src/index.ts --outDir lib
 
 - **Windows only**：stop 依赖 `taskkill`。
 - **不自带下载能力**：必须配 Python 侧工具，否则 5 个工具大部分不可用。
+- **装完必须重启 DSH**：profile 没有 `patchReload: live`，改完 `package.json` 的 bundles 不会热装配，`cordis_inspect` 里会一直查不到 `tg_archive_*`。
 - **状态解析依赖文件名约定**：插件读 `<job>_run.pid` / `<job>_run.log` / `state/` 下的状态文件，Python 侧改了命名就断。
 - **无鉴权隔离**：任何能调 DSH 工具的人都能建任务、启停下载，没有角色权限。
 - **凭据不落地**：插件不读不写 `.env`；但 Python 侧会读，请确保 `.env` 已进 `.gitignore`。
 - **本仓库不含凭据**：`settings.json` 只放本地路径，无 token / 无 API HASH。
+- **未发布到 npm**：本机 `npm whoami` 未登录，`@duma520/*` 系列插件历史上都用 `link:` 本地安装，从未上架 npm。
 
 ---
 
-## 12. 许可
+## 12. 版本更新简介
 
-AGPL-3.0（见 `package.json` 的 `license` 字段）。
+| 版本 | 日期 | 一句话变更 |
+|---|---|---|
+| 0.0.1 | 2026-11-22 | 首次归档：5 个工具骨架，仅支持开源版 `tgarchiver.py` |
+| 0.1.0 | 2026-11-23 | 支持私有版 `tgdl.py` / 开源版 `tgarchiver.py` 双识别；修三处致命缺陷（主程序写死、无条件传 `--limit`、selector 默认值错）；状态加台账条数与任务参数；废弃 TS 构建链 |
+| 0.1.1 | 2026-11-24 | 包名更正 `@lanbaolu/` → `@duma520/`（脚手架默认 scope 误用），profile 引用与软链同步迁移 |
+| 0.1.2 | 2026-12-13 | 修 `tg_archive_env` 的 `parameters` 空对象 `{}` 为合法 JSON Schema `{ type: 'object', properties: {} }`，避免上游 400 |
+
+---
+
+## 13. 许可
+
+AGPL-3.0（GNU Affero General Public License v3.0，见 `LICENSE` 全文与 `package.json` 的 `license` 字段）。

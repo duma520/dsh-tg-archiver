@@ -1,4 +1,19 @@
 /**
+ * ⚠️ 本文件已废弃（2026-11-23，v0.1.0），请勿编译覆盖 lib/index.js。
+ *
+ * 运行时真正加载的是 lib/index.js —— 手写 ESM、零构建（见其文件头）。
+ * 本 TS 文件对应的是 lib 的 0.0.1 版本，且停留在三处已知缺陷上：
+ *   1. 把主程序写死成 tgarchiver.py（私有版主程序叫 tgdl.py，会「找不到」）；
+ *   2. tg_archive_run 无条件传 --limit（私有版 run 不接受该参数，argparse 直接报错）；
+ *   3. selector/nameMode 默认写死 caption（私有版 --selector 的 choices 里没有 caption）。
+ * 另：scripts/build.sh 依赖的 tsconfig.json / node_modules / tsc 在本机都不存在，
+ * 这条 TS 构建链本身已不可运行；build.sh 现已加闸，需 DSH_TG_ALLOW_BUILD=1 才放行。
+ *
+ * 若将来真要恢复 TS 路线：先按 插件目录下的 lib/index.js 全量重写本文件，
+ * 再补 tsconfig.json 与依赖，最后核对 lib 产出与手写版行为一致（五个工具的文案与参数默认值）。
+ *
+ * —— 以下为 0.0.1 遗留源码，仅作历史参照 ——
+ *
  * dsh-tg-archiver — 把 telegram-channel-archiver（Python CLI）包装成 DSH 原生工具。
  * 设计原则：插件不复制下载逻辑，只做「进程编排 + 状态读取 + 结果裁剪」。
  * 所有资源挂 ctx.effect，热重载/卸载自动清理。
@@ -10,7 +25,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const name = '@lanbaolu/dsh-tg-archiver'
+export const name = '@duma520/dsh-tg-archiver'
 export const inject = ['tools']
 
 export interface Config {
